@@ -4,9 +4,10 @@
   var API = 'https://oekhvdicoykiwfpmoefc.supabase.co/rest/v1/rpc/';
   var KEY = 'sb_publishable_dJKt3QqWqJDrXxccVS0rLw_N2z55SnG';
   var NZ = 'Pacific/Auckland';
+  var TITLE = 'Lulu &amp; Romanio NZ Trip';
   var KINDS = { flight: 'Flight', drive: 'Drive', activity: 'Activity', stay: 'Place to stay', car: 'Rental car', other: 'Something else' };
 
-  var S = { items: [], wx: {}, wxAt: 0, tab: 'day', day: null, offline: false };
+  var S = { items: [], wx: {}, wxAt: 0, tab: 'day', day: null, open: {}, offline: false };
   var $ = function (id) { return document.getElementById(id); };
   var app = $('app'), dlg = $('editor'), installEvt = null, toastTimer;
 
@@ -151,21 +152,20 @@
   }
   function wxPanel(d) {
     var pts = points(d); if (!pts.length) return '';
-    var rows = '', main = null;
+    var rows = '', main = null, top = null;
     pts.forEach(function (p) {
       var w = dayWx(p.key, d); if (!w) return;
-      main = p;
+      main = p; top = w; // the last place is where you sleep, so that's the one summed up
       var bits = [];
       if (w.precipitation_probability_max != null) bits.push(w.precipitation_probability_max + '% chance of rain' + (w.precipitation_sum >= 1 ? ' (' + Math.round(w.precipitation_sum) + ' mm)' : ''));
       if (w.wind_gusts_10m_max >= 40) bits.push('gusts to ' + Math.round(w.wind_gusts_10m_max) + ' km/h');
       if (w.uv_index_max >= 3) bits.push('UV ' + Math.round(w.uv_index_max));
-      rows += '<div class="wx-row">' + icon(w.weather_code) + '<div><strong>' + esc(p.name) + '</strong><p>' + code(w.weather_code)[1] + (bits.length ? ', ' + bits.join(', ') : '') + '</p></div><div class="temp">' + Math.round(w.temperature_2m_max) + '° <small>' + Math.round(w.temperature_2m_min) + '°</small></div></div>';
+      rows += '<p class="wx-more"><strong>' + esc(p.name) + ', ' + Math.round(w.temperature_2m_min) + '° to ' + Math.round(w.temperature_2m_max) + '°.</strong> ' + code(w.weather_code)[1] + (bits.length ? ', ' + bits.join(', ') : '') + '.</p>';
     });
-    if (!rows) return '<div class="wx"><p>' + (S.wxAt ? 'No forecast for this day yet. It appears about two weeks ahead.' : 'No forecast yet. The app will try again next time you open it.') + '</p></div>';
-    var sun = dayWx(main.key, d);
+    if (!main) return '<div class="wx"><p>' + (S.wxAt ? 'No forecast for this day yet. It appears about two weeks ahead.' : 'No forecast yet. The app will try again next time you open it.') + '</p></div>';
     var old = Date.now() - S.wxAt > 6 * 36e5;
-    return '<div class="wx" role="region" aria-label="Weather">' + rows + hours(main.key, d) +
-      '<p class="credit">Sunrise ' + clock(sun.sunrise.slice(11)) + ', sunset ' + clock(sun.sunset.slice(11)) + '. ' + (old ? 'Forecast saved ' + ago(S.wxAt) + '. ' : '') + '<a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather by Open-Meteo</a></p></div>';
+    return '<details class="wx" data-open="wx"' + (S.open.wx ? ' open' : '') + '><summary>' + icon(top.weather_code) + '<span><strong>' + esc(main.name) + '</strong> ' + code(top.weather_code)[1].toLowerCase() + '</span><b class="temp">' + Math.round(top.temperature_2m_max) + '°</b></summary>' + rows + hours(main.key, d) +
+      '<p class="credit">Sunrise ' + clock(top.sunrise.slice(11)) + ', sunset ' + clock(top.sunset.slice(11)) + '. ' + (old ? 'Forecast saved ' + ago(S.wxAt) + '. ' : '') + '<a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Weather by Open-Meteo</a></p></details>';
   }
   function ago(ms) { var h = Math.round((Date.now() - ms) / 36e5); return h < 1 ? 'less than an hour ago' : h < 48 ? h + (h === 1 ? ' hour ago' : ' hours ago') : Math.round(h / 24) + ' days ago'; }
 
@@ -188,7 +188,7 @@
     return s || 'Any time';
   }
   function card(i, cls) {
-    var h = '<li class="stop ' + cls + '"><div class="head"><p class="time">' + esc(timeText(i)) + (cls === 'current' ? '<span class="sr"> (next or now)</span>' : '') + '</p><h2>' + esc(i.title) + '</h2></div><div class="body">';
+    var h = '<li class="stop ' + cls + '"><details data-open="' + esc(i.id) + '"' + (S.open[i.id] ? ' open' : '') + '><summary class="head"><span><span class="time">' + esc(timeText(i)) + (cls === 'current' ? '<span class="sr"> (next or now)</span>' : '') + '</span><h2>' + esc(i.title) + '</h2>' + (i.warn ? '<span class="flag">Check this</span>' : '') + '</span></summary><div class="body">';
     if (i.place && i.place !== i.title) h += '<p class="place">' + esc(i.place) + '</p>';
     if (i.duration) h += '<p>' + esc(i.duration) + '</p>';
     if (i.warn) h += '<p class="warn">' + esc(i.warn) + '</p>';
@@ -198,19 +198,20 @@
     if (i.stops && i.stops.length) h += '<ul class="halts" aria-label="Ideas">' + i.stops.map(function (s) { return '<li>' + (safeUrl(s.url) ? link(s.name, s.url) : '<strong>' + esc(s.name) + '</strong>') + '<br>' + esc(s.text) + '</li>'; }).join('') + '</ul>';
     h += '<div class="actions">' + (safeUrl(i.maps) ? link(i.kind === 'drive' ? 'Directions' : 'Map', i.maps) : '') + (i.phone ? tel(i.phone) : '') + (i.links || []).map(function (l) { return link(l.label, l.url); }).join('') +
       '<button type="button" data-edit="' + esc(i.id) + '" aria-label="Edit ' + esc(i.title) + '">Edit</button></div>';
-    return h + '</div></li>';
+    return h + '</div></details></li>';
   }
   function dayView() {
     var ds = days(), d = S.day, t = today(), it = itemsOn(d), tn = now(), marked = false;
     var strip = '<div class="strip" role="group" aria-label="Days">' + ds.map(function (x) {
-      return '<button type="button" data-day="' + x + '" class="' + (x === t ? 'now' : '') + '"' + (x === d ? ' aria-current="date"' : '') + ' aria-label="' + fmt(x, { weekday: 'long', day: 'numeric', month: 'long' }) + (x === t ? ', today' : '') + '">' + fmt(x, { weekday: 'short' }) + '<b>' + fmt(x, { day: 'numeric' }) + '</b></button>';
+      var p = points(x), w = p.length && dayWx(p[p.length - 1].key, x);
+      return '<button type="button" data-day="' + x + '" class="' + (x === t ? 'now' : '') + '"' + (x === d ? ' aria-current="date"' : '') + ' aria-label="' + fmt(x, { weekday: 'long', day: 'numeric', month: 'long' }) + (x === t ? ', today' : '') + (w ? ', ' + code(w.weather_code)[1].toLowerCase() : '') + '">' + fmt(x, { weekday: 'short' }) + '<b>' + fmt(x, { day: 'numeric' }) + '</b>' + (w ? icon(w.weather_code) : '') + '</button>';
     }).join('') + '</div>';
 
     var toGo = Math.round((Date.parse(ds[0]) - Date.parse(t)) / 864e5);
     var when = fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }) + ', day ' + (ds.indexOf(d) + 1) + ' of ' + ds.length;
     var legs = it.filter(function (i) { return i.duration; }).map(function (i) { return '<li><span>' + esc(i.kind === 'drive' ? i.title.replace(/^Drive (back )?to /, 'To ') : i.title) + '</span><span>' + esc(i.duration.split(/,|\(| without/)[0].replace(/^About /, '')) + '</span></li>'; }).join('');
     var next = d === t ? it.filter(function (i) { return startMs(i) > tn; })[0] : null;
-    var sign = '<header class="sign"><p class="when">' + (d === t ? 'Today, ' : '') + when + '</p><h1>' + esc(dayTitle(d)) + '</h1>' + (legs ? '<ul class="legs" aria-label="Travel times">' + legs + '</ul>' : '') +
+    var sign = '<header class="sign"><p class="when">' + (d === t ? 'Today, ' : '') + when + '</p><h2>' + esc(dayTitle(d)) + '</h2>' + (legs ? '<ul class="legs" aria-label="Travel times">' + legs + '</ul>' : '') +
       (next ? '<p class="next">Next: ' + esc(next.title) + ' at ' + clock(next.time) + (next.tz && next.tz !== NZ ? ' Sydney time' : '') + ', ' + until(startMs(next)) + '</p>' : '') +
       (toGo > 0 && d === ds[0] ? '<p class="next">' + (toGo === 1 ? 'You fly tomorrow' : toGo + ' days to go') + '</p>' : '') + '</header>';
 
@@ -240,7 +241,7 @@
     }).join('') + '</ul><div class="actions"><button type="button" data-addtodo>Add a job</button></div></section>';
     var list = '<section><h2>Every day</h2><ul class="rows">' + days().map(function (d) {
       var p = points(d), w = p.length && dayWx(p[p.length - 1].key, d), stay = stayFor(d);
-      return '<li><button type="button" class="day-row" data-day="' + d + '"><span class="d' + (d === t ? ' today' : '') + '">' + fmt(d, { weekday: 'short' }) + '<b>' + fmt(d, { day: 'numeric' }) + '</b></span><span><h2>' + esc(dayTitle(d)) + '</h2><p>' + (stay ? 'Sleep at ' + esc(stay.title) : 'Home') + '</p></span><span class="w">' + (w ? icon(w.weather_code) + '<span class="sr">' + code(w.weather_code)[1] + ' </span>' + Math.round(w.temperature_2m_max) + '°' : '') + '</span></button></li>';
+      return '<li><button type="button" class="day-row" data-day="' + d + '"><span class="d' + (d === t ? ' today' : '') + '">' + fmt(d, { weekday: 'short' }) + '<b>' + fmt(d, { day: 'numeric' }) + '</b></span><span><h2>' + esc(dayTitle(d)) + '</h2><p>' + (stay ? 'Sleep: ' + esc(stay.title) : 'Home') + '</p></span><span class="w">' + (w ? icon(w.weather_code) + '<span class="sr">' + code(w.weather_code)[1] + ' </span>' + Math.round(w.temperature_2m_max) + '°' : '') + '</span></button></li>';
     }).join('') + '</ul></section>';
     return offlineBar() + (left ? '<section><div class="actions"><button type="button" data-jobs>' + left + (left === 1 ? ' thing' : ' things') + ' to sort out</button></div></section>' : '') + list + h;
   }
@@ -265,7 +266,7 @@
     var body = !S.items.length ? '<section><h2>' + (S.offline ? 'Can\'t load the trip' : 'Loading the trip') + '</h2><p>' + (S.offline ? 'Connect to the internet, then reload.' : '') + '</p></section>' : S.tab === 'day' ? dayView() : S.tab === 'trip' ? tripView() : infoView();
     var strip = document.querySelector('.strip'), sx = strip ? strip.scrollLeft : null;
     var onToday = S.day === today();
-    app.innerHTML = '<main>' + body + '</main><nav aria-label="Main"><div>' + [['day', onToday ? 'Today' : 'Day'], ['trip', 'Whole trip'], ['info', 'Info']].map(function (x) { return '<button type="button" data-tab="' + x[0] + '"' + (S.tab === x[0] ? ' aria-current="page"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div></nav>';
+    app.innerHTML = '<h1 class="title">' + TITLE + '</h1><main>' + body + '</main><nav aria-label="Main"><div>' + [['day', onToday ? 'Today' : 'Day'], ['trip', 'Whole trip'], ['info', 'Info']].map(function (x) { return '<button type="button" data-tab="' + x[0] + '"' + (S.tab === x[0] ? ' aria-current="page"' : '') + '>' + x[1] + '</button>'; }).join('') + '</div></nav>';
     strip = document.querySelector('.strip');
     if (strip) {
       if (sx != null) strip.scrollLeft = sx;
@@ -277,7 +278,7 @@
   /* ---------- passcode ---------- */
   function gate() {
     var m = /^#setup=([A-Za-z0-9_-]{20,})$/.exec(location.hash), setup = m && m[1];
-    app.innerHTML = '<main class="gate"><h1>NZ Trip</h1><p>' + (setup ? 'Choose a passcode for the two of you. You each enter it once per phone.' : 'Enter the trip passcode. You only need to do this once on this phone.') + '</p><form novalidate>' +
+    app.innerHTML = '<main class="gate"><h1>' + TITLE + '</h1><p>' + (setup ? 'Choose a passcode for the two of you. You each enter it once per phone.' : 'Enter the trip passcode. You only need to do this once on this phone.') + '</p><form novalidate>' +
       (setup ? '<label for="p1">New passcode</label><input id="p1" type="password" autocomplete="new-password" maxlength="72" aria-describedby="ge"><label for="p2">Same passcode again</label><input id="p2" type="password" autocomplete="new-password" maxlength="72">' : '<label for="p1">Passcode</label><input id="p1" type="password" autocomplete="current-password" maxlength="72" aria-describedby="ge">') +
       '<button class="btn">' + (setup ? 'Set passcode' : 'Unlock') + '</button><p class="err" id="ge" role="alert"></p></form></main>';
     var f = app.querySelector('form'), btn = f.querySelector('button'), err = $('ge');
@@ -404,6 +405,7 @@
     else if ('lock' in x) lock();
     else if ('install' in x && installEvt) { installEvt.prompt(); installEvt = null; }
   });
+  app.addEventListener('toggle', function (e) { var k = e.target.dataset && e.target.dataset.open; if (k) S.open[k] = e.target.open; }, true);
   app.addEventListener('change', function (e) {
     var id = e.target.dataset.todo; if (!id) return;
     var it = S.items.filter(function (i) { return i.id === id; })[0]; if (!it) return;
