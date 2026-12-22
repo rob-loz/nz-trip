@@ -1,6 +1,6 @@
 // Keeps the app itself on the phone so it opens without reception.
 // Trip details and weather are saved separately by app.js.
-var CACHE = 'nz-trip-v2';
+var CACHE = 'nz-trip-v3';
 var SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'overpass-latin-wght-normal.woff2', 'overpass-latin-ext-wght-normal.woff2'];
 
 self.addEventListener('install', function (e) {
